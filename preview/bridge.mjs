@@ -28,7 +28,24 @@ export function installPreviewBridge({version,saveData=null}) {
     readCacheFile:async name=>cache.get(name)??null,writeCacheFile:async(name,data)=>{cache.set(name,data);return true;},
     listSaves:async()=>[...saves.keys()].map(name=>({name})),
     readSave:async name=>saves.get(name)??null,
-    writeSave:async(name,data)=>{saves.set(name,data);persist();return true;},
+    writeSaveWithHistory:async(name,data)=>{
+      const archive=JSON.parse(data).sect.populationEventArchive;
+      const ids=archive.map((_,index)=>String(index));
+      saves.set(name,data);persist();return ids;
+    },
+    writeSave:async(name,data)=>{
+      const state=JSON.parse(data);
+      if(state.sect?.populationEventBlocks?.length){
+        const archive=JSON.parse(saves.get(name)).sect.populationEventArchive;
+        state.sect.populationEventArchive=state.sect.populationEventBlocks.map(id=>{
+          if(!Object.hasOwn(archive,id))throw new Error('Missing preview history block '+id);
+          return archive[id];
+        });
+        delete state.sect.populationEventBlocks;
+        data=JSON.stringify(state);
+      }
+      saves.set(name,data);persist();return true;
+    },
     deleteSave:async name=>{const deleted=saves.delete(name);persist();return deleted;},
     discoverSaveBackupFolders:async()=>[],discoverSaveBackups:async()=>[],
     backupFolderExists:async()=>false,writeSaveBackup:async()=>true,

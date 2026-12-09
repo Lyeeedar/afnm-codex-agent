@@ -31,6 +31,19 @@ test('browser adapter uses isolated temporary saves and can load supplied report
   }finally {global.window=previous;}
 });
 
+test('capture autosaves retain sect history across repeated block reuse',async()=>{
+  const previous=global.window;global.window={};
+  try {
+    installPreviewBridge({version:'test'});
+    const archive=['first','second'];
+    const ids=await window.myFS.writeSaveWithHistory('report',JSON.stringify({sect:{populationEventArchive:archive}}));
+    for(const turn of [1,2]){
+      await window.myFS.writeSave('report',JSON.stringify({turn,sect:{populationEventBlocks:ids}}));
+      assert.deepEqual(JSON.parse(await window.myFS.readSave('report')),{turn,sect:{populationEventArchive:archive}});
+    }
+  }finally{global.window=previous;}
+});
+
 test('preview analytics settings suppress consent on first render and through the settings file adapter',async()=>{
   const previous=global.window;const values=new Map();
   global.window={localStorage:{setItem:(key,value)=>values.set(key,value)}};
