@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {trigger,titleFor,render,readState,Progress,sse,START} from '../src/core.mjs';
+import {agentSettings,trigger,titleFor,render,readState,Progress,sse,START} from '../src/core.mjs';
 const sender={type:'User'};
 test('issue labels, mentions, review requests and inline followups',()=>{
   assert.equal(trigger('issues',{sender,action:'labeled',label:{name:'codex'},issue:{number:7}}).kind,'issue');
@@ -20,6 +20,29 @@ test('agent aliases trigger issues and followups without matching unrelated ment
   }
   assert.equal(trigger('issue_comment',{sender,action:'created',issue:{number:7},comment:{body:'@agentish'}}),null);
   assert.equal(trigger('issues',{sender:{type:'Bot'},action:'labeled',label:{name:'agent'},issue:{number:7}}),null);
+});
+test('agent-high starts issue and PR work without a mention, removal does not',()=>{
+  const label={name:'agent-high'},issue={number:7,labels:[label],body:'Fix this'};
+  const pull_request={number:9,title:'Task',body:render('Fixes #7',{version:1,issue:7},{started:0,message:'old status'})};
+  for(const action of ['opened','labeled']) {
+    assert.deepEqual(trigger('issues',{sender,action,label,issue}),{kind:'issue',number:7,text:'Fix this'});
+  }
+  const task=trigger('pull_request',{sender,action:'labeled',label,pull_request});
+  assert.equal(task.kind,'pr');assert.equal(task.number,9);
+  assert.match(task.text,/Fixes #7/);assert.doesNotMatch(task.text,/codex-state|old status/);
+  for(const name of ['issues','pull_request']) {
+    assert.equal(trigger(name,{sender,action:'unlabeled',label,issue,pull_request}),null);
+    assert.equal(trigger(name,{sender,action:'labeled',label:{name:'agent-higher'},issue,pull_request}),null);
+    assert.equal(trigger(name,{sender:{type:'Bot'},action:'labeled',label,issue,pull_request}),null);
+  }
+});
+test('agent-high on either live record overrides standard settings until both are clear',()=>{
+  const high={labels:[{name:'agent'},{name:'agent-high'}]},standard={labels:[{name:'agent'}]};
+  const settings=(issue,pr)=>agentSettings(issue,pr,'custom-model','medium');
+  for(const [issue,pr] of [[high,standard],[standard,high],[high,high],[null,high]]) {
+    assert.deepEqual(settings(issue,pr),{model:'gpt-6.3-astra',reasoning:{effort:'low'}});
+  }
+  assert.deepEqual(settings(standard,standard),{model:'custom-model',reasoning:{effort:'medium'}});
 });
 test('status changes replace prefixes',()=>{
   assert.equal(titleFor('[ERROR] [WIP] Task','running'),'[WIP] Task');

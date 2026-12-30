@@ -1,5 +1,5 @@
 name: AFNM Codex Agent
-description: Durable GPT-6 Luna issue-to-PR agent using your runner and the Agents API
+description: Durable issue-to-PR agent with GPT-6 Luna and GPT-6.3 Astra using your runner and the Agents API
 inputs:
   github-evidence-repository:
     description: Public owner/repository receiving PNG screenshots for inline PR display
@@ -20,10 +20,10 @@ inputs:
     description: Restricted environment key from the Agents dashboard
     required: true
   model:
-    description: Model for new sessions
+    description: Model for runs without agent-high
     default: gpt-6-luna
   reasoning-effort:
-    description: Reasoning effort for new sessions
+    description: Reasoning effort for runs without agent-high
     default: medium
   executor-image:
     description: Optional prebuilt Docker image based on executor/Dockerfile

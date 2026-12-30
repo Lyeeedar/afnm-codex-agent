@@ -4,6 +4,7 @@ import {Accounting,estimateCost,listTurns,sumUsage,tokenText} from '../src/usage
 const usage=(input,output,cached=0)=>({input_tokens:input,output_tokens:output,input_tokens_details:{cached_tokens:cached}});
 test('cost discounts cached input and bills reasoning within output only',()=>{
  assert.equal(estimateCost(usage(1000000,1000000,500000),'gpt-6-luna'),0.555);
+ assert.equal(estimateCost(usage(1000000,1000000,500000),'gpt-6.3-astra'),44.2);
  assert.equal(estimateCost(null,'gpt-6-luna'),null);
  assert.equal(estimateCost(usage(1,1),'unknown'),null);
  assert.equal(sumUsage([null,null]),null);assert.equal(tokenText({}),'not reported yet');

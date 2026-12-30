@@ -13,7 +13,7 @@ import {createAuthenticatedGit,fetchForRebase,gitOutput} from './git.mjs';
 import {issuePR} from './issue-pr.mjs';
 import {translationInstructionsFor,translationSourceIssues,completeTranslationSources} from './translation-sources.mjs';
 import {appToken,redact} from './auth.mjs';
-import {trigger, readState, render, titleFor, Progress} from './core.mjs';
+import {agentSettings, trigger, readState, render, titleFor, Progress} from './core.mjs';
 const exec=promisify(execFile);
 const input=(name,fallback='')=>process.env[`INPUT_${name.toUpperCase().replaceAll('-','_')}`] || fallback;
 const env=process.env;
@@ -121,15 +121,20 @@ export async function main({retrySleep}={}) {
     const cleanConfig=await readFile(join(workspace,'.git','config'),'utf8');
     const instructions='You are a coding agent working in /workspace. Follow repository AGENTS.md. Implement the task, run appropriate validation, and give a concise final report with changes, checks and limitations. Give progress messages as you work. You have no GitHub credentials: the controller commits and pushes your changes. Never merge or push. Do not change git remotes, git configuration, or delete the .git directory. If a rebase is in progress, resolve every conflict preserving the task and new base behavior; git add resolved paths and GIT_EDITOR=true git rebase --continue, repeating until complete. Do not abort or skip the rebase. Report any inability to finish honestly.';
     await stage(state.sessionId ? 'Reconnecting the saved agent session…' : 'Creating the durable agent session…');
+    const settings=agentSettings(issue,pr,input('model','gpt-6-luna'),input('reasoning-effort','medium'));
+    console.log(`Agent model: ${settings.model} (reasoning: ${settings.reasoning.effort})`);
     if(state.sessionId) {
       session=await ai.json(`/agents/sessions/${state.sessionId}`);
       if(session.environment.type!=='self_hosted' || session.environment.workspace_directory!=='/workspace') throw new Error('Saved session has an incompatible environment');
       if(['running','requires_action'].includes(session.status)) await ai.json(`/agents/sessions/${session.id}/events`,{method:'POST',body:{events:[{type:'agent.session.input.cancel'}]}});
+      if(session.agent.model!==settings.model || session.agent.reasoning?.effort!==settings.reasoning.effort) {
+        session=await ai.json(`/agents/sessions/${session.id}`,{method:'POST',body:{agent:settings},retrySafe:true});
+      }
     } else {
-      session=await ai.json('/agents/sessions',{method:'POST',headers:{'Idempotency-Key':`${repo}:pr-${pr.number}`},body:{agent:{model:input('model','gpt-6-luna'),reasoning:{effort:input('reasoning-effort','medium')},instructions},environment:{type:'self_hosted',workspace_directory:'/workspace'}}});
+      session=await ai.json('/agents/sessions',{method:'POST',headers:{'Idempotency-Key':`${repo}:pr-${pr.number}`},body:{agent:{...settings,instructions},environment:{type:'self_hosted',workspace_directory:'/workspace'}}});
       state.sessionId=session.id; await publish();
     }
-    const run={id:`${env.GITHUB_RUN_ID}/${env.GITHUB_RUN_ATTEMPT}`,url:progress.runUrl,phase:'running',model:session.agent?.model ?? input('model','gpt-6-luna'),turnIds:[]};
+    const run={id:`${env.GITHUB_RUN_ID}/${env.GITHUB_RUN_ATTEMPT}`,url:progress.runUrl,phase:'running',model:session.agent?.model ?? settings.model,turnIds:[]};
     state.runs ??=[];state.runs.push(run);
     progress.accounting=new Accounting(progress,state,run);
     await progress.accounting.start(ai,session);

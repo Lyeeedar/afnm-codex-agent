@@ -1,10 +1,11 @@
 # AFNM Codex Agent
 
-An issue-to-PR GitHub Action for **GPT-6 Luna**, the OpenAI Agents API, and your own ephemeral Linux x64 runners (including Ubicloud). No server or database is required.
+An issue-to-PR GitHub Action for **GPT-6 Luna** and **GPT-6.3 Astra**, the OpenAI Agents API, and your own ephemeral Linux x64 runners (including Ubicloud). No server or database is required.
 
 ## Behavior
 
-- Starts from an issue's `agent` (or `codex`) label, `@agent` (or `@codex`) in an issue or PR comment, or `@agent` (or `@codex`) in an opening issue body.
+- Starts from an issue's `agent`, `codex` or `agent-high` label, or from `@agent` or `@codex` in an opening issue title or body, issue comment or PR comment.
+- Adding `agent-high` to an issue or a PR in the same repository starts a run with GPT-6.3 Astra and low reasoning effort. All follow-ups use Astra while the label is on either the issue or its PR. Removing the last `agent-high` label restores the configured defaults on the next trigger. Removal alone does not start a run.
 - Creates an empty commit and a draft PR **before any agent execution**.
 - If an issue's previous Codex PR is closed or merged, starts a new PR and agent session from the latest default branch, resetting the retained `codex/issue-*` branch if needed. Issue triggers resume an existing open PR instead.
 - Uses `[WIP]` while working, removes it on success, and switches to `[ERROR]` on failure.
@@ -72,7 +73,7 @@ The base is refreshed at turn start. It may move again during execution; use nor
 
 PR status and workflow summaries report tokens and estimated USD model cost for each workflow run, with a persisted run history. Accounting reads paginated root and subagent turns, includes rate-limit retries, deduplicates turn IDs, and refreshes late-arriving usage for earlier runs when the PR resumes. Session totals remain separate from run totals. A bounded six-second completion wait gives delayed accounting time to arrive; missing usage remains unknown and partial counts are labeled.
 
-Cost estimates use GPT-6 Luna standard short-context input ($0.10/M), cached input ($0.01/M), and output ($0.50/M) rates verified on 2026-10-03. Reasoning is already included in output. The Agents API does not expose per-call context length or separate cache writes, so estimates exclude cache writes, long-context premiums, tools and runner costs and are not a final bill. Models without a configured rate show unavailable cost rather than using an incorrect price. See the [official pricing](https://developers.openai.com/api/docs/models/gpt-6-luna).
+Cost estimates use standard short-context rates per million input, cached input and output tokens, respectively. [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) costs $0.10, $0.01 and $0.50. [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) costs $8, $0.40 and $40. Reasoning is already included in output. The Agents API does not expose per-call context length or separate cache writes, so estimates exclude cache writes, long-context premiums, tools and runner costs and are not a final bill. Models without a configured rate show unavailable cost.
 
 ## Inputs
 
@@ -82,14 +83,14 @@ Cost estimates use GPT-6 Luna standard short-context input ($0.10/M), cached inp
 | `github-token` | empty | Alternative GitHub token |
 | `openai-api-key` | required | Controller session/inference API key |
 | `openai-executor-api-key` | required | Restricted environment connection key |
-| `model` | `gpt-6-luna` | Model for a new session |
-| `reasoning-effort` | `medium` | Reasoning for a new session |
+| `model` | `gpt-6-luna` | Model without `agent-high` |
+| `reasoning-effort` | `medium` | Reasoning effort without `agent-high` |
 | `executor-image` | empty | Prebuilt Docker image; otherwise build locally |
 | `codex-version` | `alpha` | npm executor version when building locally |
 | `status-interval` | `30` | Description update interval, seconds |
 | `timeout-minutes` | `120` | Agent turn timeout; allow extra workflow time for setup/cleanup |
 
-Model and reasoning settings are pinned when a session is created; changing workflow inputs does not rewrite an existing session's configuration.
+Each run checks the current labels and [updates the saved session](https://developers.openai.com/api/reference/resources/beta/subresources/agents/subresources/sessions/methods/update) when the model or reasoning effort changes. The PR keeps its conversation history.
 
 Outputs: `pr-number`, `pr-url`, `branch`, `session-id`.
 

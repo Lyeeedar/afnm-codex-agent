@@ -1,11 +1,18 @@
 import {tokenText,costText} from './usage.mjs';
 export const START = '<!-- codex-status:start -->';
 export const END = '<!-- codex-status:end -->';
+const highLabel = 'agent-high';
+const triggerLabels = ['agent','codex',highLabel];
+export function agentSettings(issue,pr,model,effort) {
+  const high = [issue,pr].some(item=>item?.labels?.some(label=>label.name===highLabel));
+  return high ? {model:'gpt-6.3-astra',reasoning:{effort:'low'}} : {model,reasoning:{effort}};
+}
 export function trigger(name, e) {
   if (e.sender?.type === 'Bot') return null;
   const mention = /(^|\s)@(?:agent|codex)\b/i;
-  if (name === 'issues' && e.action === 'labeled' && ['agent','codex'].includes(e.label?.name)) return {number:e.issue.number, kind:'issue', text:e.issue.body ?? ''};
-  if (name === 'issues' && e.action === 'opened' && (e.issue.labels?.some(label=>['agent','codex'].includes(label.name)) || mention.test(e.issue.body ?? '') || mention.test(e.issue.title ?? ''))) return {number:e.issue.number, kind:'issue', text:e.issue.body ?? ''};
+  if (name === 'issues' && e.action === 'labeled' && triggerLabels.includes(e.label?.name)) return {number:e.issue.number, kind:'issue', text:e.issue.body ?? ''};
+  if (name === 'issues' && e.action === 'opened' && (e.issue.labels?.some(label=>triggerLabels.includes(label.name)) || mention.test(e.issue.body ?? '') || mention.test(e.issue.title ?? ''))) return {number:e.issue.number, kind:'issue', text:e.issue.body ?? ''};
+  if (name === 'pull_request' && e.action === 'labeled' && e.label?.name === highLabel) return {number:e.pull_request.number, kind:'pr', text:`Continue the work on this PR and address outstanding feedback.\n${e.pull_request.title}\n${humanDescription(e.pull_request.body ?? '')}`};
   if (name === 'issue_comment' && e.action === 'created' && mention.test(e.comment.body)) return {number:e.issue.number, kind:e.issue.pull_request ? 'pr':'issue', text:e.comment.body};
   if (name === 'pull_request_review' && e.action === 'submitted' && (e.review.state === 'changes_requested' || mention.test(e.review.body ?? ''))) return {number:e.pull_request.number, kind:'pr', text:e.review.body ?? 'Implement the requested changes in this review.'};
   if (name === 'pull_request_review_comment' && e.action === 'created' && mention.test(e.comment.body)) return {number:e.pull_request.number, kind:'pr', text:e.comment.body};
@@ -28,10 +35,13 @@ export function githubScreenshotLinks(message, runUrl, images={}) {
     return runUrl ? `[${text} — ${filename} (screenshot artifact)](${runUrl}#artifacts)` : `${text} — ${filename} (screenshot artifact)`;
   });
 }
-export function render(body, state, progress, now=Date.now()) {
+function humanDescription(body) {
   const previous = body.indexOf(START), end=body.indexOf(END, previous);
-  let rest = previous >= 0 && end >= 0 ? body.slice(0,previous)+body.slice(end+END.length) : body;
-  rest=rest.replace(/<!-- codex-state:[A-Za-z0-9+/=]+ -->/g,'').trim();
+  const rest = previous >= 0 && end >= 0 ? body.slice(0,previous)+body.slice(end+END.length) : body;
+  return rest.replace(/<!-- codex-state:[A-Za-z0-9+/=]+ -->/g,'').trim();
+}
+export function render(body, state, progress, now=Date.now()) {
+  const rest=humanDescription(body);
   const u=progress.usage;
   const tokens=tokenText(u);
   const sessionLink=state.sessionId ? ` · [OpenAI session logs](https://platform.openai.com/logs?api=agents) · Session: \`${state.sessionId}\`` : '';

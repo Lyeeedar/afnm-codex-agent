@@ -1,6 +1,6 @@
-// Standard short-context model rates, USD per million tokens, verified 2026-10-03.
+// Standard short-context model rates, USD per million tokens.
 // Agents turn totals do not expose per-call context length or cache writes.
-const rates={'gpt-6-luna':[0.10,0.01,0.50]};
+const rates={'gpt-6-luna':[0.10,0.01,0.50],'gpt-6.3-astra':[8,0.40,40]};
 export function normalizeUsage(u) {
   if(!u || !Number.isFinite(u.input_tokens) || !Number.isFinite(u.output_tokens)) return null;
   return {input_tokens:u.input_tokens,output_tokens:u.output_tokens,total_tokens:u.total_tokens ?? u.input_tokens+u.output_tokens,input_tokens_details:{cached_tokens:u.input_tokens_details?.cached_tokens ?? 0}};

@@ -15,6 +15,8 @@ test('issue -> immediate PR -> saved session -> followup -> rebased same PR',asy
   const git=async(cwd,...args)=>(await exec('git',args,{cwd})).stdout.trim();
   let pr=null, sessions=0, turn=0, requests=[], failTurn=false, failEvidence=false, rateLimitOnce=true,disconnectOnce=true,streamConnections=0;
   const turnStates=new Map();
+  let agent,issueLabels=[];
+  const updates=[];
   try {
     await mkdir(join(temp,'org'));await mkdir(seed);await mkdir(bin);
     await git(temp,'init','--bare',remote);await git(temp,'--git-dir='+remote,'config','uploadpack.allowFilter','true');await git(seed,'init','-b','main');
@@ -60,8 +62,11 @@ else if(args[0]==='exec') {
           return new Response(new ReadableStream({start(controller){timer=setTimeout(()=>{const limited=rateLimitOnce;rateLimitOnce=false;const status=(failTurn||limited)?'failed':'completed';turnStates.set(turn,status);const events=[{type:'agent.session.requires_action',required_action:{type:'environment_connection'}},{type:'agent.session.environment.connected'},{type:'agent.session.turn.output_text.done',item_id:'msg'+turn,output_index:0,content_index:0,text:'Implemented and validated.'},{type:'agent.session.turn.'+status,turn:{id:'turn_'+turn,subagent_id:null,error:limited?{message:"You've exceeded the rate limit. Please slow down and try again later.",code:'rate_limit_exceeded'}:failTurn?{message:'simulated agent failure'}:undefined}}];if(!limited && disconnectOnce){disconnectOnce=false;events.pop();}controller.enqueue(new TextEncoder().encode(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join('')));controller.close();},200);},cancel(){clearTimeout(timer);}}));
         }
         if(path.endsWith('/events')) {turn++;return Response.json({});}
-        if(path==='/v1/agents/sessions') sessions++;
-        return Response.json({id:'sess_1',status:'idle',environment:{id:'env_1',type:'self_hosted',workspace_directory:'/workspace',remote_url:'https://api.openai.com/v1/agents/api'},usage:{input_tokens:100,output_tokens:20,total_tokens:120}});
+        if(path==='/v1/agents/sessions') {sessions++;agent=body.agent;}
+        if(path==='/v1/agents/sessions/sess_1' && options.method==='POST') {
+          updates.push(body.agent);agent={...agent,...body.agent};
+        }
+        return Response.json({id:'sess_1',agent,status:'idle',environment:{id:'env_1',type:'self_hosted',workspace_directory:'/workspace',remote_url:'https://api.openai.com/v1/agents/api'},usage:{input_tokens:100,output_tokens:20,total_tokens:120}});
       }
       const prefix='/repos/org/repo';
       if(path.includes('/collaborators/')) return Response.json({permission:'admin'});
@@ -76,7 +81,7 @@ else if(args[0]==='exec') {
       if(path===prefix+'/git/refs') return Response.json({});
       if(path===prefix+'/pulls' && options.method==='POST') {pr={...body,number:9,state:'open',node_id:'PR_9',html_url:'https://github.com/org/repo/pull/9',head:{ref:body.head,repo:{full_name:'org/repo'}},base:{ref:body.base}};return Response.json(pr);}
       if(path===prefix+'/pulls/9') {if(options.method==='PATCH')Object.assign(pr,body);return Response.json(pr);}
-      if(path===prefix+'/issues/7') return Response.json({title:'Task',body:'Implement task'});
+      if(path===prefix+'/issues/7') return Response.json({title:'Task',body:'Implement task',labels:issueLabels});
       if(path.endsWith('/comments') || path.endsWith('/reviews')) return Response.json([]);
       if(path==='/graphql') {pr.draft=false;return Response.json({data:{}});}
       throw new Error('Unexpected mocked request '+path);
@@ -104,8 +109,11 @@ else if(args[0]==='exec') {
     await writeFile(join(seed,'new-base.txt'),'new base');await git(seed,'add','.');await git(seed,'commit','-m','advance main and migrate translations');await git(seed,'push','origin','main');
     await rm(join(temp,'stop'));
     Object.assign(process.env,{GITHUB_RUN_ID:'2',GITHUB_EVENT_NAME:'issue_comment'});
-    await writeFile(process.env.GITHUB_EVENT_PATH,JSON.stringify({sender:{type:'User',login:'owner'},action:'created',issue:{number:9,pull_request:{}},comment:{body:'@codex continue'}}));
+    issueLabels=[{name:'agent-high'}];
+    await writeFile(process.env.GITHUB_EVENT_PATH,JSON.stringify({sender:{type:'User',login:'owner'},action:'created',issue:{number:9,pull_request:{}},comment:{body:'@agent continue'}}));
     await main();
+    assert.deepEqual(updates,[{model:'gpt-6.3-astra',reasoning:{effort:'low'}}]);
+    assert.deepEqual(readState(pr.body).runs.map(run=>run.model),['gpt-6-luna','gpt-6.3-astra']);
     assert.equal(sessions,1);assert.equal(turn,3);assert.equal(readState(pr.body).runs.length,2);assert.equal(pr.number,9);assert.equal(pr.title,'Task');
     const resumedPrompt=requests.filter(r=>r.path.endsWith('/events') && r.body?.events?.[0]?.input).at(-1).body.events[0].input[0].content[0].text;
     assert.match(resumedPrompt,/Current AFNM grouped/);assert.match(resumedPrompt,/supersede/);
@@ -121,14 +129,19 @@ else if(args[0]==='exec') {
     await rm(join(temp,'stop'));process.env.GITHUB_RUN_ID='3';
     await main();
     assert.equal(sessions,1);assert.equal(turn,4);
+    assert.equal(updates.length,1);
+    assert.equal(readState(pr.body).runs.at(-1).model,'gpt-6.3-astra');
     const conflictRequest=requests.filter(r=>r.path.endsWith('/events') && r.body?.events?.[0]?.input).at(-1);
     assert.match(conflictRequest.body.events[0].input[0].content[0].text,/has conflicts you MUST resolve/);
     await git(seed,'fetch','origin','codex/issue-7');
     assert.equal(await git(seed,'show','FETCH_HEAD:implemented.txt'),'implemented');
     // Failed root turns must never be marked completed or pushed.
     const beforeFailure=await git(seed,'rev-parse','FETCH_HEAD');
+    issueLabels=[];
     failTurn=true;failEvidence=true;await rm(join(temp,'stop'));process.env.GITHUB_RUN_ID='4';
     await assert.rejects(main(),/simulated agent failure/);
+    assert.equal(updates.length,2);
+    assert.deepEqual(updates[1],{model:'gpt-6-luna',reasoning:{effort:'medium'}});
     assert.equal(pr.title,'[ERROR] Task');assert.match(pr.body,/simulated agent failure/);
     assert.match(pr.body,/Inline screenshot publishing failed/);
     await git(seed,'fetch','origin','codex/issue-7');assert.equal(await git(seed,'rev-parse','FETCH_HEAD'),beforeFailure);
